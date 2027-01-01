@@ -1,115 +1,64 @@
-# Subscribing to Azure Kubernetes Service (AKS) Events with Azure Event Grid
+# Routing AKS Lifecycle Events to Event Hubs with Event Grid
 
-Comprehensive detailing the architecture, provisioning, and configuration of an event-driven telemetry pipeline for Azure Kubernetes Service (AKS). The deployment routes cluster and node pool lifecycle events (such as version availability and rolling upgrades) from an AKS cluster (`myAKScluster`) to an Azure Event Hubs instance (`eventhub1`) using Azure Event Grid system topics and event subscriptions.
+## Objective
 
----
+Deploy an Azure Kubernetes Service cluster, create an Event Hubs namespace and event hub, and route AKS cluster and node pool lifecycle events to the event hub through an Event Grid system topic subscription.
 
-## 1. Architecture & Provisioned Resources
+## Resources Created
 
-### Core Infrastructure Topology
+- AKS cluster `myAKScluster` in East US, Kubernetes 1.36, Free tier, system-assigned managed identity
+- Node pool `nodepool1` with 1 node, Standard_D2s_v3, VirtualMachineScaleSets, Ubuntu
+- Event Hubs namespace `MyNamespaceosa`, Basic tier, 1 throughput unit
+- Event hub `eventhub1`, 1 partition, 1 day retention
+- Event Grid system topic for the AKS cluster
+- Event subscription `MyEventGridSubscription` with an Event Hub endpoint
 
-| Resource Type | Resource Name | Specification / Tier | Region / Location |
-| :--- | :--- | :--- | :--- |
-| **Kubernetes Service** | `myAKScluster` | Free Tier, Kubernetes 1.36, System Assigned Managed Identity | East US |
-| **Node Pool** | `nodepool1` | 1 Node (`Standard_D2s_v3`), VirtualMachineScaleSets, Ubuntu | East US |
-| **Event Hubs Namespace** | `MyNamespaceosa` | Basic Tier, 1 Throughput Unit, Zone Redundant | East US |
-| **Event Hub** | `eventhub1` | 1 Partition, 1 Day Retention | East US |
-| **Event Grid System Topic** | `myakscluster-...` | Source: `Microsoft.ContainerService/managedClusters` | East US |
-| **Event Subscription** | `MyEventGridSubscription` | Endpoint: EventHub, Schema: EventGridSchema | Global / East US |
+![Resource group resources](images/01-resource-group-resources.png)
 
----
+## Implementation
 
-### Provisioned Environment Validation
+### 1. Create the AKS cluster
 
-![Resource Group Inventory](images/resources.png)
+Created `myAKScluster` with the Azure CLI using a single-node Linux agent pool, Standard_D2s_v3 node size, Kubernetes 1.36.4, and the Azure CNI network plugin.
 
-*Resource group overview confirming successful provisioning of the AKS cluster, Event Grid System Topic, and Event Hubs Namespace.*
+![Create AKS cluster](images/02-create-aks-cluster.png)
 
----
+### 2. Connect to the cluster and verify the node
 
-## 2. Step-by-Step Implementation
+Merged the cluster credentials into the local kubeconfig and checked the node with `kubectl get nodes`. Node `aks-nodepool1-25675839-vmss000000` reported Ready on Kubernetes v1.36.4.
 
-### Step 1: Provision Azure Kubernetes Service (AKS) Cluster
+![Connect to AKS cluster](images/03-connect-to-aks-cluster.png)
 
-Executed Azure CLI deployment commands to provision the managed Kubernetes cluster (`myAKScluster`) with a single-node Linux agent pool.
+![Verify Kubernetes nodes](images/04-verify-kubernetes-nodes.png)
 
-* **Cluster Name:** `myAKScluster`
-* **Node Sizing:** `Standard_D2s_v3` (2 vCPUs, 4 GiB memory)
-* **Kubernetes Version:** `1.36.4`
-* **Network Plugin:** Azure CNI
+### 3. Create the Event Hubs namespace
 
-![Create AKS Cluster](images/create-aks.png)
+Created the Basic tier namespace `MyNamespaceosa` in East US as the destination for AKS events.
 
-*CLI execution output confirming successful cluster provisioning and running power state.*
+![Create Event Hubs namespace](images/05-create-event-hubs-namespace.png)
 
----
+### 4. Create the Event Grid subscription
 
-### Step 2: Establish Kubernetes Context and Validate Cluster Nodes
+Created `MyEventGridSubscription` from the AKS cluster to `eventhub1`, including the `NewKubernetesVersionAvailable`, `ClusterSupportEnded`, `ClusterSupportEnding`, `NodePoolRollingStarted`, `NodePoolRollingSucceeded`, and `NodePoolRollingFailed` event types.
 
-Merged cluster access credentials into the local kubeconfig context and verified node readiness using `kubectl`.
+![Create Event Grid subscription](images/06-create-event-grid-subscription.png)
 
-* **Context Path:** `/home/whizlabs/.kube/config`
-* **Node Name:** `aks-nodepool1-25675839-vmss000000`
-* **Status:** `Ready`
+### 5. Verify the event subscription
 
-![Connect to AKS Cluster](images/connect-aks.png)
+Queried the subscription with the Azure CLI and confirmed the provisioning state was Succeeded, with 30 maximum delivery attempts and a 1440 minute event time to live.
 
-*Retrieving cluster credentials and merging context.*
+![Verify event subscription](images/07-verify-event-subscription.png)
 
-![Verify Kubernetes Nodes](images/verify-aks.png)
+## Validation
 
-*Validating node readiness and orchestrator version via kubectl.*
+Opened the `MyNamespaceosa` overview in the Azure Portal and confirmed the namespace status was Succeeded with `eventhub1` registered and messaging metrics available.
 
----
+![Validate Event Hubs namespace](images/08-validate-event-hubs-namespace.png)
 
-### Step 3: Deploy Event Hubs Namespace and Instance
+## Key Learnings
 
-Created the target Event Hubs Namespace (`MyNamespaceosa`) and Event Hub (`eventhub1`) to serve as the destination endpoint for telemetry event streams.
-
-* **Namespace Name:** `MyNamespaceosa`
-* **SKU:** Basic
-* **Service Bus Endpoint:** `https://MyNamespaceosa.servicebus.windows.net:443/`
-
-![Create Event Hubs Namespace](images/namespace-creation.png)
-
-*CLI JSON output detailing successful provisioning of the Event Hubs namespace.*
-
----
-
-### Step 4: Configure Event Grid Subscription for AKS Events
-
-Created an Event Grid subscription (`MyEventGridSubscription`) linking the AKS cluster source to the Event Hub destination, filtering for critical cluster and node pool lifecycle event types.
-
-* **Subscription Name:** `MyEventGridSubscription`
-* **Endpoint Type:** `EventHub` (`MyNamespaceosa/eventhubs/eventhub1`)
-* **Included Event Types:** `NewKubernetesVersionAvailable`, `ClusterSupportEnded`, `ClusterSupportEnding`, `NodePoolRollingStarted`, `NodePoolRollingSucceeded`, `NodePoolRollingFailed`
-
-![Create Event Grid Subscription](images/event-creation.png)
-
-*Executing Event Grid subscription creation mapping AKS source events to the Event Hub endpoint.*
-
----
-
-### Step 5: Verify Event Subscription Configuration
-
-Queried Event Grid subscription details for the AKS resource ID to confirm active provisioning status and rule parameters.
-
-* **Provisioning State:** `Succeeded`
-* **Retry Policy:** 30 Max Delivery Attempts, 1440 Minutes Time-To-Live
-
-![Verify Event Subscription](images/verify-event.png)
-
-*Checking Event Grid subscription parameters via Azure CLI.*
-
----
-
-### Step 6: Validate Event Hubs Metrics and Consumer Endpoint
-
-Inspected the Azure Portal overview for `MyNamespaceosa` to verify messaging metrics, active Event Hub entity registration, and endpoint operational health.
-
-* **Namespace Contents:** 1 Event Hub (`eventhub1`)
-* **Status:** `Succeeded`
-
-![Validate Event Hubs Namespace](images/validation-namespace.png)
-
-*Portal validation showing active Event Hub metrics and namespace status.*
+- Creating an AKS cluster with the Azure CLI
+- Connecting to AKS with kubeconfig and kubectl
+- Event Grid system topics for AKS lifecycle events
+- Routing events to an Event Hubs endpoint
+- Filtering event types on an event subscription
